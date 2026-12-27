@@ -14,6 +14,8 @@ from app.backend.core.logic.workflow import (
     threshold_liver_ct, make_tumor_mask_inside_liver,
     compute_lung_shunt_and_tn, partition_dose, recommend_activity_for_target_dose,
     gbq_to_mci, mci_to_gbq, PRODUCTS,
+    activity_at_calibration, therasphere_vial_suggestion, sirtex_flex_plan,
+    plan_multi_angiosome, THERASPHERE_WEEK_PRESETS,
 )
 
 st.set_page_config(
@@ -590,13 +592,10 @@ with tab3:
 # ==================== TAB 4 ====================
 with tab4:
     st.subheader("Product ordering & printable dosimetry sheet")
-    st.markdown('<p class="small-muted">Plan/order Y-90 product activity. SIR-Spheres and TheraSphere are ordered in <b>GBq</b>. BhabhaSpheres (BRIT) are ordered in <b>mCi</b>. Confirm vial availability, calibration time, and local IFU before ordering.</p>', unsafe_allow_html=True)
+    st.markdown('<p class="small-muted">Plan/order Y-90 product activity. SIR-Spheres and TheraSphere are ordered in <b>GBq</b>. BhabhaSpheres (BRIT) are ordered in <b>mCi</b>. Supports multi-angiosome/multi-vial planning, TheraSphere week 1/2 calibration decay planning, and SIR-Spheres FLEXdose split planning. Confirm vial availability, calibration time, and local IFU before ordering.</p>', unsafe_allow_html=True)
 
     pr = st.session_state.get("partition_results")
     vr = st.session_state.get("dose_results")
-    # pull defaults
-    default_liver_vol = 0.0
-    default_tumor_vol = 0.0
     mask_img = st.session_state.get("combined_mask_img")
     vols = mask_volumes_ml(mask_img) if mask_img is not None else {}
     if vols:
@@ -605,6 +604,8 @@ with tab4:
         default_liver_vol = default_normal_vol + default_tumor_vol if (1 in vols or 2 in vols) else sum(vols.values())
     else:
         default_normal_vol = 0.0
+        default_tumor_vol = 0.0
+        default_liver_vol = 0.0
 
     c1, c2 = st.columns([1, 1])
     with c1:
@@ -612,82 +613,186 @@ with tab4:
         pinfo = PRODUCTS[product]
         st.caption(f"Manufacturer: {pinfo['manufacturer']} | Ordering unit: {pinfo['ordering_unit']} | {pinfo['notes']}")
 
-        planning_basis = st.selectbox("Planning basis", ["Target mean dose to treated liver/segment", "Target mean dose to tumor (partition)", "Manual activity entry"], key="plan_basis")
-        target_dose_gy = st.number_input("Target dose (Gy)", min_value=1.0, value=120.0, step=5.0, key="target_dose")
-        lsf_order = st.number_input("Lung shunt (%) for ordering", min_value=0.0, max_value=99.9, value=float(st.session_state.get("lung_shunt_percent", 5.0)), step=0.1, key="order_lsf")
-        treated_vol = st.number_input("Treated volume for planning (mL)", min_value=0.1, value=float(default_liver_vol) if default_liver_vol > 0 else 1000.0, step=10.0, key="order_vol")
-        tumor_vol = st.number_input("Tumor volume (mL) (for tumor-target planning)", min_value=0.0, value=float(default_tumor_vol), step=5.0, key="order_tumor_vol")
-        tn_order = st.number_input("T:N ratio (for tumor-target planning)", min_value=0.0, value=float(st.session_state.get("tn_ratio") or 0.0), step=0.1, key="order_tn")
+        plan_mode = st.radio("Planning mode", ["Single target", "Multi-angiosome / multi-vial"], horizontal=True, key="plan_mode")
+        lsf_order = st.number_input("Default lung shunt (%)", min_value=0.0, max_value=99.9, value=float(st.session_state.get("lung_shunt_percent", 5.0)), step=0.1, key="order_lsf")
         liver_density_order = float(liver_density)
 
-        manual_activity_mbq = st.number_input("Manual administered activity (MBq)", min_value=0.0, value=float(pr["administered_activity_mbq"]) if pr else 1500.0, step=10.0, key="manual_order_activity")
+        order = None
+        multi_plan = None
 
-        calc_order = st.button("Calculate ordering activity", type="primary", key="calc_order")
-        if calc_order:
-            try:
-                if planning_basis == "Manual activity entry":
-                    admin_mbq = float(manual_activity_mbq)
-                    rec = {
+        if plan_mode == "Single target":
+            planning_basis = st.selectbox("Planning basis", ["Target mean dose to treated liver/segment", "Target mean dose to tumor (partition)", "Manual activity entry"], key="plan_basis")
+            target_dose_gy = st.number_input("Target dose (Gy)", min_value=1.0, value=120.0, step=5.0, key="target_dose")
+            treated_vol = st.number_input("Treated volume for planning (mL)", min_value=0.1, value=float(default_liver_vol) if default_liver_vol > 0 else 1000.0, step=10.0, key="order_vol")
+            tumor_vol = st.number_input("Tumor volume (mL) (for tumor-target planning)", min_value=0.0, value=float(default_tumor_vol), step=5.0, key="order_tumor_vol")
+            tn_order = st.number_input("T:N ratio (for tumor-target planning)", min_value=0.0, value=float(st.session_state.get("tn_ratio") or 0.0), step=0.1, key="order_tn")
+            manual_activity_mbq = st.number_input("Manual administered activity (MBq)", min_value=0.0, value=float(pr["administered_activity_mbq"]) if pr else 1500.0, step=10.0, key="manual_order_activity")
+
+            if st.button("Calculate ordering activity", type="primary", key="calc_order"):
+                try:
+                    if planning_basis == "Manual activity entry":
+                        admin_mbq = float(manual_activity_mbq)
+                        rec = {
+                            "target_dose_gy": None, "target_mass_g": None,
+                            "required_net_activity_mbq": admin_mbq * (1.0 - float(lsf_order)/100.0),
+                            "required_admin_activity_mbq": admin_mbq,
+                            "required_admin_activity_gbq": admin_mbq/1000.0,
+                            "required_admin_activity_mci": gbq_to_mci(admin_mbq/1000.0),
+                        }
+                    elif planning_basis == "Target mean dose to tumor (partition)":
+                        if tumor_vol <= 0 or tn_order <= 0:
+                            raise ValueError("Tumor-target planning requires tumor volume > 0 and T:N ratio > 0.")
+                        normal_vol = max(treated_vol - tumor_vol, 0.0)
+                        m_t = tumor_vol * liver_density_order
+                        m_n = normal_vol * liver_density_order
+                        cf = 49.67
+                        a_tumor = (float(target_dose_gy) * m_t) / cf
+                        a_normal = (a_tumor / (float(tn_order) * (m_t / m_n))) if (m_n > 0 and tn_order > 0) else 0.0
+                        net_mbq = a_tumor + a_normal
+                        admin_mbq = net_mbq / (1.0 - float(lsf_order)/100.0)
+                        rec = {
+                            "target_dose_gy": float(target_dose_gy), "target_mass_g": float(m_t),
+                            "required_net_activity_mbq": float(net_mbq),
+                            "required_admin_activity_mbq": float(admin_mbq),
+                            "required_admin_activity_gbq": float(admin_mbq/1000.0),
+                            "required_admin_activity_mci": float(gbq_to_mci(admin_mbq/1000.0)),
+                            "tumor_activity_mbq": float(a_tumor),
+                            "normal_liver_activity_mbq": float(a_normal),
+                        }
+                    else:
+                        mass_g = float(treated_vol) * liver_density_order
+                        rec = recommend_activity_for_target_dose(float(target_dose_gy), mass_g, float(lsf_order))
+                    st.session_state["order_result"] = {"product": product, "planning_basis": planning_basis, **rec}
+                    st.session_state["multi_plan"] = None
+                except Exception as e:
+                    st.error(f"Ordering calculation failed: {e}")
+            order = st.session_state.get("order_result")
+        else:
+            st.caption("Enter one row per angiosome/target. Activity is calculated per target and summed (multi-vial / multi-angiosome).")
+            default_rows = [
+                {"name": "Angiosome 1 / Target 1", "volume_ml": float(default_liver_vol) if default_liver_vol > 0 else 500.0, "target_dose_gy": 120.0, "lung_shunt_percent": float(lsf_order), "tumor_volume_ml": float(default_tumor_vol), "tn_ratio": float(st.session_state.get("tn_ratio") or 0.0)},
+            ]
+            rows = st.data_editor(
+                default_rows,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="multi_rows",
+                column_config={
+                    "name": st.column_config.TextColumn("Angiosome/target"),
+                    "volume_ml": st.column_config.NumberColumn("Treated volume (mL)", min_value=0.0, step=10.0),
+                    "target_dose_gy": st.column_config.NumberColumn("Target dose (Gy)", min_value=0.0, step=5.0),
+                    "lung_shunt_percent": st.column_config.NumberColumn("LSF (%)", min_value=0.0, max_value=99.9, step=0.1),
+                    "tumor_volume_ml": st.column_config.NumberColumn("Tumor vol (mL)", min_value=0.0, step=5.0),
+                    "tn_ratio": st.column_config.NumberColumn("T:N (0=NA)", min_value=0.0, step=0.1),
+                },
+            )
+            if st.button("Calculate multi-angiosome plan", type="primary", key="calc_multi"):
+                try:
+                    targets = []
+                    for r in rows:
+                        targets.append({
+                            "name": r.get("name", "Target"),
+                            "volume_ml": float(r.get("volume_ml") or 0),
+                            "target_dose_gy": float(r.get("target_dose_gy") or 0),
+                            "lung_shunt_percent": float(r.get("lung_shunt_percent") or lsf_order),
+                            "tumor_volume_ml": float(r.get("tumor_volume_ml") or 0),
+                            "tn_ratio": float(r.get("tn_ratio") or 0) or None,
+                        })
+                    mp = plan_multi_angiosome(targets, default_lung_shunt_percent=float(lsf_order), cf=49.67, liver_density_g_ml=liver_density_order)
+                    st.session_state["multi_plan"] = mp
+                    st.session_state["order_result"] = {
+                        "product": product,
+                        "planning_basis": "Multi-angiosome / multi-vial",
+                        "required_admin_activity_mbq": mp["total_admin_activity_mbq"],
+                        "required_admin_activity_gbq": mp["total_admin_activity_gbq"],
+                        "required_admin_activity_mci": mp["total_admin_activity_mci"],
+                        "required_net_activity_mbq": mp["total_net_activity_mbq"],
                         "target_dose_gy": None,
-                        "target_mass_g": None,
-                        "required_admin_activity_mbq": admin_mbq,
-                        "required_admin_activity_gbq": admin_mbq/1000.0,
-                        "required_admin_activity_mci": gbq_to_mci(admin_mbq/1000.0),
                     }
-                elif planning_basis == "Target mean dose to tumor (partition)":
-                    if tumor_vol <= 0 or tn_order <= 0:
-                        raise ValueError("Tumor-target planning requires tumor volume > 0 and T:N ratio > 0.")
-                    # compute required net activity to tumor: A_tumor = D*M/CF; then total net = A_tumor + A_normal
-                    # A_normal = A_tumor / (T:N * M_tumor/M_normal)
-                    normal_vol = max(treated_vol - tumor_vol, 0.0)
-                    m_t = tumor_vol * liver_density_order
-                    m_n = normal_vol * liver_density_order
-                    cf = 49.67
-                    a_tumor = (float(target_dose_gy) * m_t) / cf
-                    a_normal = (a_tumor / (float(tn_order) * (m_t / m_n))) if (m_n > 0 and tn_order > 0) else 0.0
-                    net_mbq = a_tumor + a_normal
-                    admin_mbq = net_mbq / (1.0 - float(lsf_order)/100.0)
-                    rec = {
-                        "target_dose_gy": float(target_dose_gy),
-                        "target_mass_g": float(m_t),
-                        "required_net_activity_mbq": float(net_mbq),
-                        "required_admin_activity_mbq": float(admin_mbq),
-                        "required_admin_activity_gbq": float(admin_mbq/1000.0),
-                        "required_admin_activity_mci": float(gbq_to_mci(admin_mbq/1000.0)),
-                        "tumor_activity_mbq": float(a_tumor),
-                        "normal_liver_activity_mbq": float(a_normal),
-                    }
-                else:
-                    mass_g = float(treated_vol) * liver_density_order
-                    rec = recommend_activity_for_target_dose(float(target_dose_gy), mass_g, float(lsf_order))
-                st.session_state["order_result"] = {"product": product, "planning_basis": planning_basis, **rec}
-            except Exception as e:
-                st.error(f"Ordering calculation failed: {e}")
+                except Exception as e:
+                    st.error(f"Multi-angiosome calculation failed: {e}")
+            multi_plan = st.session_state.get("multi_plan")
+            order = st.session_state.get("order_result")
+            if multi_plan and multi_plan.get("targets"):
+                st.markdown("##### Per-angiosome plan")
+                for t in multi_plan["targets"]:
+                    st.write(f"- **{t['name']}**: {t['volume_ml']:.1f} mL, target {t['target_dose_gy']:.0f} Gy, LSF {t['lung_shunt_percent']:.1f}% → **{t['required_admin_activity_gbq']:.3f} GBq** ({t['required_admin_activity_mci']:.1f} mCi)")
+                st.info(f"**Total:** {multi_plan['total_admin_activity_gbq']:.3f} GBq ({multi_plan['total_admin_activity_mci']:.1f} mCi | {multi_plan['total_admin_activity_mbq']:.0f} MBq)")
+
+        # --- Product-specific options ---
+        st.markdown("#### Product-specific planning")
+        extra = {}
+        if pinfo.get("supports_week_planning"):
+            st.markdown("**TheraSphere treatment timing (week 1/2 / decay planning)**")
+            preset = st.selectbox("Treatment timing (relative to calibration)", list(THERASPHERE_WEEK_PRESETS.keys()), key="ts_preset")
+            hours = THERASPHERE_WEEK_PRESETS[preset]
+            if hours is None:
+                hours = st.number_input("Custom hours from calibration to treatment", min_value=0.0, value=72.0, step=1.0, key="ts_custom_hours")
+            hours = float(hours)
+            extra["treatment_hours_from_calibration"] = hours
+            extra["treatment_timing"] = preset
+            if order:
+                req_treat_gbq = float(order["required_admin_activity_gbq"])
+                req_cal_gbq = activity_at_calibration(req_treat_gbq, hours)
+                vial = therasphere_vial_suggestion(req_cal_gbq)
+                extra["required_gbq_at_treatment"] = req_treat_gbq
+                extra["required_gbq_at_calibration"] = req_cal_gbq
+                extra["therasphere_vial_suggestion"] = vial
+                st.write(f"Activity needed at treatment: **{req_treat_gbq:.3f} GBq**")
+                st.write(f"Activity needed at calibration ({hours:.0f} h earlier): **{req_cal_gbq:.3f} GBq**")
+                st.write(f"Suggested TheraSphere vial (standard 3–20 GBq, 0.5 GBq steps): **{vial['suggested_vial_gbq']:.1f} GBq**")
+                if not vial["within_standard_range"]:
+                    st.warning("Required calibration activity is outside standard 3–20 GBq vial range; review planning (split dose / different timing / multi-vial).")
+        elif pinfo.get("supports_flex_dose"):
+            st.markdown("**SIR-Spheres FLEXdose planning**")
+            cal_vial = st.number_input("Calibration vial activity (GBq) (confirm with Sirtex order)", min_value=0.1, value=3.0, step=0.1, key="sirtex_cal_vial")
+            extra["calibration_vial_gbq"] = float(cal_vial)
+            if order:
+                flex = sirtex_flex_plan(float(order["required_admin_activity_gbq"]), calibration_gbq=float(cal_vial))
+                extra["sirtex_flex_plan"] = flex
+                st.write(f"Required administered activity: **{flex['required_admin_gbq']:.3f} GBq**")
+                st.write(f"Fraction of {cal_vial:.2f} GBq calibration vial: **{flex['fraction_of_vial_percent']:.1f}%**")
+                if not flex["within_single_vial"]:
+                    st.warning("Required activity exceeds a single calibration vial. Plan multi-vial / split administration per IFU.")
+                st.caption("FLEXdose Select supports patient-specific drawn activity and split dosing; confirm drawn volume/residual/waste and ordering with Sirtex.")
+        else:
+            st.caption("No product-specific week/flex calculator for this product; use standard activity ordering and local IFU.")
+
+        st.session_state["order_extra"] = extra
 
     with c2:
         order = st.session_state.get("order_result")
+        multi_plan = st.session_state.get("multi_plan")
+        extra = st.session_state.get("order_extra") or {}
         st.markdown("#### Ordering summary")
         if not order:
             st.info("Calculate ordering activity to see the summary.")
         else:
-            admin_gbq = order["required_admin_activity_gbq"]
-            admin_mci = order["required_admin_activity_mci"]
+            admin_gbq = float(order["required_admin_activity_gbq"])
+            admin_mci = float(order["required_admin_activity_mci"])
             if PRODUCTS[order["product"]]["ordering_unit"] == "GBq":
                 primary = f"{admin_gbq:.3f} GBq"
-                secondary = f"({admin_mci:.1f} mCi | {order['required_admin_activity_mbq']:.0f} MBq)"
+                secondary = f"({admin_mci:.1f} mCi | {admin_gbq*1000:.0f} MBq)"
             else:
                 primary = f"{admin_mci:.1f} mCi"
-                secondary = f"({admin_gbq:.3f} GBq | {order['required_admin_activity_mbq']:.0f} MBq)"
+                secondary = f"({admin_gbq:.3f} GBq | {admin_gbq*1000:.0f} MBq)"
 
+            lines = [f"<b>Product:</b> {order['product']}", f"<b>Basis:</b> {order.get('planning_basis','—')}", f"<b>Default LSF:</b> {lsf_order:.2f}%"]
+            if multi_plan and multi_plan.get("targets"):
+                lines.append(f"<b>Targets:</b> {len(multi_plan['targets'])} (multi-angiosome/multi-vial)")
+            if extra.get("required_gbq_at_calibration") is not None:
+                lines.append(f"<b>At treatment:</b> {extra['required_gbq_at_treatment']:.3f} GBq")
+                lines.append(f"<b>At calibration:</b> {extra['required_gbq_at_calibration']:.3f} GBq ({extra.get('treatment_timing','')})")
+                if extra.get("therasphere_vial_suggestion"):
+                    lines.append(f"<b>Suggested vial:</b> {extra['therasphere_vial_suggestion']['suggested_vial_gbq']:.1f} GBq")
+            if extra.get("sirtex_flex_plan"):
+                fp = extra["sirtex_flex_plan"]
+                lines.append(f"<b>Flex fraction:</b> {fp['fraction_of_vial_percent']:.1f}% of {fp['calibration_vial_gbq']:.2f} GBq vial")
             st.markdown(f"<div class='card'><div class='step'>Recommended activity to order/administer</div>"
                         f"<div style='font-size:1.8rem;font-weight:700'>{primary}</div>"
                         f"<div class='small-muted'>{secondary}</div>"
-                        f"<div style='margin-top:0.5rem'><b>Product:</b> {order['product']}<br/>"
-                        f"<b>Basis:</b> {order['planning_basis']}<br/>"
-                        f"<b>Target dose:</b> {order.get('target_dose_gy','N/A')} Gy<br/>"
-                        f"<b>Lung shunt:</b> {lsf_order:.2f}%</div></div>", unsafe_allow_html=True)
-
-            st.warning("Ordering assist only. Confirm prescribed activity, calibration/residual adjustments, vial sizes, and manufacturer IFU before placing order.")
+                        f"<div style='margin-top:0.5rem'>{'<br/>'.join(lines)}</div></div>", unsafe_allow_html=True)
+            st.warning("Ordering assist only. Confirm prescribed activity, decay/timing, calibration, vial sizes, residual/waste, and manufacturer IFU before placing order.")
 
     # ---------- Printable report ----------
     st.markdown("---")
@@ -696,6 +801,8 @@ with tab4:
     order = st.session_state.get("order_result")
     pr = st.session_state.get("partition_results")
     vr = st.session_state.get("dose_results")
+    multi_plan = st.session_state.get("multi_plan")
+    extra = st.session_state.get("order_extra") or {}
 
     def _fmt(v, fmt="{:.2f}", suffix=""):
         if v is None:
@@ -728,10 +835,36 @@ with tab4:
         ("Max target dose (voxel)", _fmt((vr or {}).get('max_liver_dose_gy'), "{:.2f}", " Gy")),
         ("V100 (voxel)", _fmt((vr or {}).get('v100_ml'), "{:.1f}", " mL")),
         ("V120 (voxel)", _fmt((vr or {}).get('v120_ml'), "{:.1f}", " mL")),
+    ]
+    if extra.get("required_gbq_at_calibration") is not None:
+        report_rows += [
+            ("Treatment timing", str(extra.get("treatment_timing", ""))),
+            ("Hours from calibration", _fmt(extra.get("treatment_hours_from_calibration"), "{:.0f}", " h")),
+            ("Required activity at treatment", _fmt(extra.get("required_gbq_at_treatment"), "{:.3f}", " GBq")),
+            ("Required activity at calibration", _fmt(extra.get("required_gbq_at_calibration"), "{:.3f}", " GBq")),
+            ("Suggested TheraSphere vial", _fmt((extra.get("therasphere_vial_suggestion") or {}).get("suggested_vial_gbq"), "{:.1f}", " GBq")),
+        ]
+    if extra.get("sirtex_flex_plan"):
+        fp = extra["sirtex_flex_plan"]
+        report_rows += [
+            ("SIR-Spheres calibration vial", _fmt(fp.get("calibration_vial_gbq"), "{:.2f}", " GBq")),
+            ("SIR-Spheres flex fraction", _fmt(fp.get("fraction_of_vial_percent"), "{:.1f}", " %")),
+        ]
+    report_rows += [
         ("Lung mass assumption", _fmt(lung_mass_g, "{:.0f}", " g")),
         ("Liver density assumption", _fmt(liver_density, "{:.2f}", " g/mL")),
         ("Notes", notes or "—"),
     ]
+
+    multi_rows_html = ""
+    if multi_plan and multi_plan.get("targets"):
+        mrows = "".join([f"<tr><td style='padding:4px 6px;border-bottom:1px solid #eee'>{t['name']}</td><td>{t['volume_ml']:.1f}</td><td>{t['target_dose_gy']:.0f}</td><td>{t['lung_shunt_percent']:.1f}%</td><td>{t['required_admin_activity_gbq']:.3f}</td><td>{t['required_admin_activity_mci']:.1f}</td></tr>" for t in multi_plan['targets']])
+        multi_rows_html = f"""<h2 style='font-size:14px;margin-top:16px'>Multi-angiosome / multi-vial plan</h2>
+<table style='border-collapse:collapse;width:100%;max-width:900px;font-size:12px'>
+<tr><th style='text-align:left'>Target</th><th>Vol (mL)</th><th>Dose (Gy)</th><th>LSF</th><th>GBq</th><th>mCi</th></tr>
+{mrows}
+<tr><th style='text-align:left;padding-top:6px'>Total</th><th></th><th></th><th></th><th>{multi_plan['total_admin_activity_gbq']:.3f}</th><th>{multi_plan['total_admin_activity_mci']:.1f}</th></tr>
+</table>"""
 
     html_rows = "".join([f"<tr><th style='text-align:left;padding:6px 8px;border-bottom:1px solid #eee;width:38%'>{k}</th><td style='padding:6px 8px;border-bottom:1px solid #eee'>{v}</td></tr>" for k,v in report_rows])
     report_html = f"""<!doctype html>
@@ -746,7 +879,8 @@ table{{border-collapse:collapse;width:100%;max-width:900px;margin-top:14px}}
 <h1>DrLighthunter Integrated Y90 Radioembolisation Dosimetry — Calculation Sheet</h1>
 <div class='muted'>Generated: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</div>
 <table>{html_rows}</table>
-<div class='disc'><b>Disclaimer:</b> Research/support calculation sheet only. Not a cleared medical device. Verify all segmentations, volumes, assumptions (lung mass, density, LSF, T:N), dose calculations, and product ordering details against clinical protocol and manufacturer IFU before treatment.</div>
+{multi_rows_html}
+<div class='disc'><b>Disclaimer:</b> Research/support calculation sheet only. Not a cleared medical device. Verify all segmentations, volumes, assumptions (lung mass, density, LSF, T:N), dose calculations, decay/timing, vial selection, and product ordering details against clinical protocol and manufacturer IFU before treatment.</div>
 <p><button onclick='window.print()' style='margin-top:12px;padding:8px 14px'>Print / Save as PDF</button></p>
 </body></html>"""
 

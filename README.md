@@ -31,9 +31,10 @@ Designed as a single workflow:
 - **Partition/MIRD dosimetry** (Y-90 local deposition, 49.67 Gy·g/MBq)
 - **Voxel dose map** from quantitative SPECT + mask (mean/median/max/P95, V100/V120, dose map export)
 - **Product ordering assist**
-  - SIR-Spheres (Sirtex): **GBq**
-  - TheraSphere (Boston Scientific): **GBq**
+  - SIR-Spheres (Sirtex): **GBq** (includes FLEXdose split/fraction planning helper)
+  - TheraSphere (Boston Scientific): **GBq** (includes week 1/2 treatment-timing decay planning and standard vial-size suggestion: 3–20 GBq, 0.5 GBq steps per IFU)
   - BhabhaSpheres (BRIT - Bhabha Atomic Research Centre, India): **mCi**
+- **Multi-angiosome / multi-vial planning**: per-target volumes/doses/LSF with summed total activity
 - **Printable dosimetry calculation sheet** (HTML, print/save as PDF from browser)
 - Exports: dose map NRRD, JSON report, mask NRRD, printable HTML report
 

@@ -460,28 +460,50 @@ def partition_dose(activity_mbq: float, lung_shunt_percent: float,
 
 # --- Product ordering / activity planning ---
 
+Y90_HALF_LIFE_HOURS = 64.1
+
 PRODUCTS = {
     "SIR-Spheres (Sirtex)": {
         "manufacturer": "Sirtex",
         "unit": "GBq",
         "ordering_unit": "GBq",
         "type": "resin",
-        "notes": "Order by activity (GBq). Calibration/reference times per Sirtex IFU.",
+        "notes": "Resin microspheres. Order by activity (GBq). FLEXdose Select: patient-specific/flexible dosing; confirm calibration day and available delivery options per current Sirtex IFU.",
+        "supports_flex_dose": True,
+        "supports_week_planning": False,
+        "standard_vial_gbq": 3.0,
     },
     "TheraSphere (Boston Scientific)": {
         "manufacturer": "Boston Scientific",
         "unit": "GBq",
         "ordering_unit": "GBq",
         "type": "glass",
-        "notes": "Order by activity (GBq) for desired treatment date/time. Dose vial per IFU.",
+        "notes": "Glass microspheres. Dose vials typically 3–20 GBq in 0.5 GBq increments (per IFU). Confirm Any Day Dosing / calibration and treatment-day activity per current Boston Scientific IFU.",
+        "supports_flex_dose": False,
+        "supports_week_planning": True,
+        "vial_min_gbq": 3.0,
+        "vial_max_gbq": 20.0,
+        "vial_step_gbq": 0.5,
     },
     "BhabhaSpheres (BRIT)": {
         "manufacturer": "BRIT - Bhabha Atomic Research Centre, India",
         "unit": "mCi",
         "ordering_unit": "mCi",
         "type": "glass",
-        "notes": "Order by activity (mCi) as specified by BRIT/local supplier.",
+        "notes": "Order by activity (mCi) as specified by BRIT/local supplier. Confirm vial sizes and calibration schedule per local IFU.",
+        "supports_flex_dose": False,
+        "supports_week_planning": False,
     },
+}
+
+THERASPHERE_WEEK_PRESETS = {
+    "Week 1 - Wednesday (Day 3, 72h post-calibration)": 72.0,
+    "Week 1 - Thursday (Day 4, 96h post-calibration)": 96.0,
+    "Week 1 - Friday (Day 5, 120h post-calibration)": 120.0,
+    "Week 2 - Monday (Day 8, 192h post-calibration)": 192.0,
+    "Week 2 - Tuesday (Day 9, 216h post-calibration)": 216.0,
+    "Week 2 - Wednesday (Day 10, 240h post-calibration)": 240.0,
+    "Custom (enter hours)": None,
 }
 
 
@@ -510,4 +532,103 @@ def recommend_activity_for_target_dose(target_dose_gy: float, target_mass_g: flo
         "required_admin_activity_mbq": float(admin_activity_mbq),
         "required_admin_activity_gbq": float(admin_activity_mbq / 1000.0),
         "required_admin_activity_mci": float(gbq_to_mci(admin_activity_mbq / 1000.0)),
+    }
+
+
+def decay_factor(hours: float, half_life_hours: float = Y90_HALF_LIFE_HOURS) -> float:
+    if hours < 0:
+        raise ValueError("Hours must be >= 0")
+    return float(2 ** (-float(hours) / float(half_life_hours)))
+
+
+def activity_after_decay(activity: float, hours: float, half_life_hours: float = Y90_HALF_LIFE_HOURS) -> float:
+    return float(activity) * decay_factor(hours, half_life_hours)
+
+
+def activity_at_calibration(activity_at_treatment: float, hours_from_calibration: float,
+                            half_life_hours: float = Y90_HALF_LIFE_HOURS) -> float:
+    """How much activity must be present at calibration so that `activity_at_treatment` remains after decay."""
+    f = decay_factor(hours_from_calibration, half_life_hours)
+    if f <= 0:
+        raise ValueError("Invalid decay factor")
+    return float(activity_at_treatment) / f
+
+
+def therasphere_vial_suggestion(required_gbq_at_calibration: float) -> Dict:
+    """Suggest TheraSphere vial size (3-20 GBq in 0.5 GBq increments per IFU)."""
+    min_g = 3.0
+    max_g = 20.0
+    step = 0.5
+    req = float(required_gbq_at_calibration)
+    import math
+    suggested = math.ceil(req / step) * step
+    suggested = max(min_g, min(max_g, suggested))
+    within_range = (min_g <= req <= max_g)
+    return {
+        "required_gbq_at_calibration": req,
+        "suggested_vial_gbq": float(suggested),
+        "min_vial_gbq": min_g,
+        "max_vial_gbq": max_g,
+        "step_gbq": step,
+        "within_standard_range": within_range,
+        "note": "Standard TheraSphere dose vial range 3–20 GBq in 0.5 GBq increments (verify current IFU/availability).",
+    }
+
+
+def sirtex_flex_plan(required_admin_gbq: float, calibration_gbq: float = 3.0) -> Dict:
+    """SIR-Spheres FLEXdose planning helper."""
+    req = float(required_admin_gbq)
+    cal = float(calibration_gbq) if calibration_gbq and calibration_gbq > 0 else 3.0
+    fraction = (req / cal) * 100.0
+    return {
+        "required_admin_gbq": req,
+        "calibration_vial_gbq": cal,
+        "fraction_of_vial_percent": float(fraction),
+        "within_single_vial": req <= cal + 1e-9,
+        "note": "FLEXdose Select allows patient-specific drawn/administered activity from a vial per Sirtex program/IFU; confirm residual/waste handling and ordering details.",
+    }
+
+
+def plan_multi_angiosome(targets: List[Dict], default_lung_shunt_percent: float = 0.0,
+                         cf: float = 49.67, liver_density_g_ml: float = 1.05) -> Dict:
+    """Plan doses for multiple angiosomes/targets."""
+    plans = []
+    total_net = 0.0
+    total_admin = 0.0
+    for t in targets:
+        name = t.get("name") or "Target"
+        vol = float(t.get("volume_ml", 0.0))
+        dose = float(t.get("target_dose_gy", 0.0))
+        lsf = float(t.get("lung_shunt_percent", default_lung_shunt_percent))
+        tn = t.get("tn_ratio")
+        tumor_vol = float(t.get("tumor_volume_ml", 0.0) or 0.0)
+        if vol <= 0 or dose <= 0:
+            continue
+        mass = vol * float(liver_density_g_ml)
+        rec = recommend_activity_for_target_dose(dose, mass, lsf, cf=cf)
+        part = None
+        if tumor_vol > 0 and tn:
+            part = partition_dose(rec["required_admin_activity_mbq"], lsf, vol, tumor_vol, float(tn), liver_density_g_ml=liver_density_g_ml)
+        plans.append({
+            "name": name,
+            "volume_ml": vol,
+            "mass_g": mass,
+            "target_dose_gy": dose,
+            "lung_shunt_percent": lsf,
+            "tn_ratio": float(tn) if tn else None,
+            "tumor_volume_ml": tumor_vol,
+            "required_net_activity_mbq": rec["required_net_activity_mbq"],
+            "required_admin_activity_mbq": rec["required_admin_activity_mbq"],
+            "required_admin_activity_gbq": rec["required_admin_activity_gbq"],
+            "required_admin_activity_mci": rec["required_admin_activity_mci"],
+            "partition": part,
+        })
+        total_net += rec["required_net_activity_mbq"]
+        total_admin += rec["required_admin_activity_mbq"]
+    return {
+        "targets": plans,
+        "total_net_activity_mbq": float(total_net),
+        "total_admin_activity_mbq": float(total_admin),
+        "total_admin_activity_gbq": float(total_admin / 1000.0),
+        "total_admin_activity_mci": float(gbq_to_mci(total_admin / 1000.0)),
     }

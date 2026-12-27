@@ -21,3 +21,32 @@ class WorkflowTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+from app.backend.core.logic.workflow import (
+    decay_factor, activity_at_calibration, therasphere_vial_suggestion,
+    sirtex_flex_plan, plan_multi_angiosome, Y90_HALF_LIFE_HOURS
+)
+
+class NewWorkflowTests(unittest.TestCase):
+    def test_decay_half_life(self):
+        self.assertAlmostEqual(decay_factor(Y90_HALF_LIFE_HOURS), 0.5, places=6)
+        self.assertAlmostEqual(activity_at_calibration(1.0, Y90_HALF_LIFE_HOURS), 2.0, places=6)
+
+    def test_therasphere_vial_suggestion(self):
+        v = therasphere_vial_suggestion(4.1)
+        self.assertEqual(v['suggested_vial_gbq'], 4.5)
+        self.assertTrue(v['within_standard_range'])
+
+    def test_sirtex_flex_fraction(self):
+        p = sirtex_flex_plan(1.2, calibration_gbq=3.0)
+        self.assertAlmostEqual(p['fraction_of_vial_percent'], 40.0, places=5)
+        self.assertTrue(p['within_single_vial'])
+
+    def test_multi_angiosome_totals(self):
+        plan = plan_multi_angiosome([
+            {"name":"A","volume_ml":500,"target_dose_gy":120,"lung_shunt_percent":5},
+            {"name":"B","volume_ml":300,"target_dose_gy":100,"lung_shunt_percent":5},
+        ], default_lung_shunt_percent=5)
+        self.assertEqual(len(plan['targets']), 2)
+        self.assertGreater(plan['total_admin_activity_gbq'], 0)
+        self.assertAlmostEqual(plan['total_admin_activity_mci'], plan['total_admin_activity_gbq']*27.027027027, places=3)
