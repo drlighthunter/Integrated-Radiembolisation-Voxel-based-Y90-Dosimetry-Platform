@@ -8,7 +8,7 @@ services:
       - "8042:8042" # HTTP API / UI
       - "4242:4242" # DICOM Protocol
     environment:
-      - ORTHANC_NAME=TaranisOrthanc
+      - ORTHANC_NAME=DrLighthunterOrthanc
     volumes:
       - orthanc-storage:/var/lib/orthanc/db
 

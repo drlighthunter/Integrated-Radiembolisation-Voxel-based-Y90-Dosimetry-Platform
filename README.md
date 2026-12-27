@@ -7,7 +7,7 @@ sdk: docker
 pinned: false
 ---
 
-# Taranis — Integrated Y-90 Radioembolization Dosimetry Platform
+# DrLighthunter Integrated Y90 Radioembolisation Dosimetry
 
 Standalone web platform for interventional radiology Y-90 radioembolization planning/dosimetry.
 

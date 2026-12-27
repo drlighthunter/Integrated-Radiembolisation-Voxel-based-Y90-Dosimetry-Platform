@@ -53,7 +53,7 @@ def create_rt_dose(dose_image: sitk.Image, reference_dataset: pydicom.dataset.Da
     ds.InstanceCreationTime = ds.ContentTime
 
     ds.Modality = "RTDOSE"
-    ds.Manufacturer = "Taranis Dosimetry"
+    ds.Manufacturer = "DrLighthunter Dosimetry"
     ds.SeriesDescription = "Y90 Voxel Dose Map (Gy)"
     ds.SeriesDate = ds.ContentDate
     ds.SeriesTime = ds.ContentTime

@@ -19,7 +19,7 @@ from app.backend.core.logic.dicom_utils import create_rt_dose
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Taranis Dosimetry API", version="1.1.0")
+app = FastAPI(title="DrLighthunter Dosimetry API", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -71,7 +71,7 @@ def _result_payload(results: dict, job_id: str = None):
 
 @app.get("/")
 async def root():
-    return {"message": "Taranis Dosimetry API is running", "version": "1.1.0"}
+    return {"message": "DrLighthunter Dosimetry API is running", "version": "1.1.0"}
 
 
 @app.post("/calculate")

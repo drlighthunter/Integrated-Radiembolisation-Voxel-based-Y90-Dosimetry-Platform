@@ -17,7 +17,7 @@ from app.backend.core.logic.workflow import (
 )
 
 st.set_page_config(
-    page_title="Taranis Y-90 Dosimetry Platform",
+    page_title="DrLighthunter Integrated Y90 Radioembolisation Dosimetry",
     page_icon="☢️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -38,7 +38,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.title("Taranis — Integrated Y-90 Radioembolization Dosimetry")
+st.title("DrLighthunter Integrated Y90 Radioembolisation Dosimetry")
 st.markdown(
     '<p class="small-muted">Standalone workflow for interventional radiology: imaging/segmentation → '
     'lung shunt & T:N from SPECT → MIRD/voxel dosimetry → product ordering → printable report. '
@@ -743,7 +743,7 @@ table{{border-collapse:collapse;width:100%;max-width:900px;margin-top:14px}}
 .disc{{margin-top:16px;font-size:12px;color:#7a2e00;background:#fff7ed;border:1px solid #fed7aa;padding:10px;border-radius:8px;max-width:900px}}
 @media print{{button{{display:none}}}}
 </style></head><body>
-<h1>Taranis — Y-90 Radioembolization Dosimetry Calculation Sheet</h1>
+<h1>DrLighthunter Integrated Y90 Radioembolisation Dosimetry — Calculation Sheet</h1>
 <div class='muted'>Generated: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</div>
 <table>{html_rows}</table>
 <div class='disc'><b>Disclaimer:</b> Research/support calculation sheet only. Not a cleared medical device. Verify all segmentations, volumes, assumptions (lung mass, density, LSF, T:N), dose calculations, and product ordering details against clinical protocol and manufacturer IFU before treatment.</div>
