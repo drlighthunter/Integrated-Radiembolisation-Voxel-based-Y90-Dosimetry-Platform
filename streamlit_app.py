@@ -202,7 +202,7 @@ with tab1:
         st.markdown("#### Segmentation (liver / tumor)")
         st.caption("Use assistive threshold segmentation for CT, or upload an existing mask (NRRD/NIfTI/SEG-exported NRRD). Labels: 1 = liver/normal liver, 2 = tumor.")
 
-        seg_mode = st.radio("Mask source", ["Upload mask", "Assistive CT threshold (liver)", "Build combined mask (liver + tumor)"], horizontal=False, key="seg_mode")
+        seg_mode = st.radio("Mask source", ["Upload mask", "Assistive CT threshold (liver)", "AI auto-segmentation (TotalSegmentator)", "Build combined mask (liver + tumor)"], horizontal=False, key="seg_mode")
 
         if seg_mode == "Upload mask":
             mask_file = st.file_uploader("Upload segmentation mask (NRRD/NIfTI)", type=["nrrd", "nii", "gz", "mha", "mhd"], key="mask_upload")
@@ -244,6 +244,33 @@ with tab1:
                         st.warning("Assistive segmentation only — review and correct before clinical use.")
                     except Exception as e:
                         st.error(f"Segmentation failed: {e}")
+
+        elif seg_mode == "AI auto-segmentation (TotalSegmentator)":
+            st.caption("Runs TotalSegmentator AI segmentation for liver (and optionally liver tumor) on CT. Requires `pip install totalsegmentator` and model download on first run.")
+            if ct_img is None:
+                st.info("Load a planning CT image first.")
+            else:
+                colA, colB = st.columns(2)
+                with colA:
+                    include_tumor = st.checkbox("Also segment liver tumor (if supported)", value=True, key="ts_tumor")
+                    fast = st.checkbox("Fast mode (lower resolution, quicker)", value=True, key="ts_fast")
+                with colB:
+                    device = st.selectbox("Device", ["cpu", "gpu", "mps"], index=0, key="ts_device")
+                if st.button("Run AI segmentation", key="run_ts"):
+                    try:
+                        with st.spinner("Running TotalSegmentator (this may take a while on first run)..."):
+                            from app.backend.core.logic.workflow import run_totalsegmentator_liver
+                            ai_mask = run_totalsegmentator_liver(ct_img, include_tumor=bool(include_tumor), fast=bool(fast), device=str(device))
+                        st.session_state["combined_mask_img"] = ai_mask
+                        st.session_state["liver_mask_name"] = "totalsegmentator_liver_mask"
+                        vols = mask_volumes_ml(ai_mask)
+                        st.success(f"AI segmentation complete. Volumes (mL): {vols}")
+                        if include_tumor and 2 not in vols:
+                            st.info("No tumor label produced by the selected task. You can add tumor via threshold/manual step.")
+                        st.warning("AI segmentation must be reviewed/corrected before clinical use.")
+                    except Exception as e:
+                        st.error(f"AI segmentation failed: {e}")
+                        st.caption("If TotalSegmentator is not installed: `pip install totalsegmentator`")
 
         elif seg_mode == "Build combined mask (liver + tumor)":
             st.caption("Create a combined mask where label 1 = normal liver and label 2 = tumor. You can derive tumor by thresholding within the liver on the planning image or on SPECT.")

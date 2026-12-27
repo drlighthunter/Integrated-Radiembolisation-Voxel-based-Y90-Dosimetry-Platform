@@ -1,5 +1,6 @@
 import io
 import os
+import shutil
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -107,6 +108,75 @@ def read_volume_file(uploaded_name: str, uploaded_bytes: bytes) -> sitk.Image:
             os.unlink(path)
         except OSError:
             pass
+
+
+def _totalseg_available() -> bool:
+    try:
+        import totalsegmentator  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def run_totalsegmentator_liver(ct_img: sitk.Image, include_tumor: bool = True, fast: bool = True, device: str = "cpu") -> sitk.Image:
+    """Run TotalSegmentator liver (and optionally liver tumor) segmentation.
+    Returns a label mask in the original CT geometry: 1=liver/normal liver, 2=tumor (if requested/found).
+    Requires: pip install totalsegmentator (and a working torch install). Models download on first run.
+    """
+    try:
+        from totalsegmentator.python_api import totalsegmentator
+    except Exception as e:
+        raise RuntimeError(
+            "TotalSegmentator is not installed. Install with: pip install totalsegmentator"
+        ) from e
+
+    tmpdir = tempfile.mkdtemp(prefix="ts_")
+    try:
+        in_path = os.path.join(tmpdir, "ct.nii.gz")
+        out_liver = os.path.join(tmpdir, "liver")
+        os.makedirs(out_liver, exist_ok=True)
+        sitk.WriteImage(ct_img, in_path)
+
+        # Liver mask
+        totalsegmentator(in_path, out_liver, task="total", roi_subset=["liver"], fast=fast, device=device)
+        liver_path = os.path.join(out_liver, "liver.nii.gz")
+        if not os.path.exists(liver_path):
+            cand = [os.path.join(out_liver, f) for f in os.listdir(out_liver) if f.endswith('.nii') or f.endswith('.nii.gz')]
+            if not cand:
+                raise RuntimeError("TotalSegmentator did not produce a liver mask.")
+            liver_path = cand[0]
+        liver_img = sitk.ReadImage(liver_path)
+        liver_arr = sitk.GetArrayFromImage(sitk.Resample(liver_img, ct_img, sitk.Transform(), sitk.sitkNearestNeighbor, 0, liver_img.GetPixelID()))
+        out = (liver_arr > 0).astype(np.uint8)
+
+        if include_tumor:
+            out_tumor = os.path.join(tmpdir, "tumor")
+            os.makedirs(out_tumor, exist_ok=True)
+            tumor_ok = False
+            for task, roi in [("liver_vessels_tumor", None), ("total", ["liver_tumour"])]:
+                try:
+                    if roi is None:
+                        totalsegmentator(in_path, out_tumor, task=task, fast=fast, device=device)
+                    else:
+                        totalsegmentator(in_path, out_tumor, task="total", roi_subset=roi, fast=fast, device=device)
+                    for fn in os.listdir(out_tumor):
+                        if "tumor" in fn.lower() or "tumour" in fn.lower():
+                            timg = sitk.ReadImage(os.path.join(out_tumor, fn))
+                            tarr = sitk.GetArrayFromImage(sitk.Resample(timg, ct_img, sitk.Transform(), sitk.sitkNearestNeighbor, 0, timg.GetPixelID()))
+                            out[(tarr > 0) & (out == 1)] = 2
+                            out[(tarr > 0) & (out == 0)] = 2
+                            tumor_ok = True
+                            break
+                    if tumor_ok:
+                        break
+                except Exception:
+                    continue
+
+        out_img = sitk.GetImageFromArray(out)
+        out_img.CopyInformation(ct_img)
+        return out_img
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def image_to_bytes(img: sitk.Image, ext: str = ".nrrd") -> bytes:

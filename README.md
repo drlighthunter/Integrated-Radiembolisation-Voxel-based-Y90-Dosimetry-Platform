@@ -23,6 +23,7 @@ Designed as a single workflow:
 
 - **DICOM ZIP import** for CT/CBCT/MR/SPECT series (SimpleITK/GDCM) plus NRRD/NIfTI support
 - **Assistive liver segmentation** for CT (HU threshold + morphology) with manual seed/parameter control (review required)
+- **Optional AI auto-segmentation** via TotalSegmentator (liver + optional liver tumor) when installed
 - **Tumor segmentation** by threshold within liver (from planning image or SPECT) or uploaded mask
 - **Volume calculations** for liver/target, tumor, and normal liver
 - **Lung shunt fraction** from SPECT counts (lung mask + liver mask) with manual override
@@ -44,6 +45,14 @@ source .venv/bin/activate
 pip install -r app/backend/requirements.txt
 streamlit run streamlit_app.py
 ```
+
+### Optional: AI auto-segmentation (TotalSegmentator)
+
+```bash
+pip install totalsegmentator
+```
+
+Then use **AI auto-segmentation (TotalSegmentator)** in the Segmentation tab (CT only; models download on first run; CPU works but is slower).
 
 Open http://localhost:8501.
 
