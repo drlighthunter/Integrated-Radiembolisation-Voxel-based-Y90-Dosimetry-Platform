@@ -15,7 +15,7 @@ Designed as a single workflow:
 1. **Imaging & segmentation** — upload planning imaging (CBCT angio / triphasic CT / MRI) as DICOM ZIP or NRRD/NIfTI, create/upload liver and tumor masks, calculate volumes.
 2. **SPECT / lung shunt & T:N** — upload SPECT/MAA DICOM or NRRD, compute lung shunt fraction and tumor-to-normal ratio from counts (or enter manually).
 3. **MIRD / voxel dosimetry** — partition/MIRD mean-dose calculation (liver, tumor, normal liver, lung) and voxel dose map from SPECT + segmentation.
-4. **Product ordering & printable report** — SIR-Spheres / TheraSphere / BhabhaSphere activity planning (GBq or mCi) and a printable dosimetry calculation sheet.
+4. **Product ordering & printable report** — SIR-Spheres / TheraSphere / BhabhaSpheres activity planning (GBq or mCi) and a printable dosimetry calculation sheet.
 
 > **Important:** Research/support tool only. Not a cleared medical device. Verify segmentations, volumes, LSF/T:N, assumptions, and all calculations against your clinical protocol and manufacturer IFU before treatment.
 
@@ -33,7 +33,7 @@ Designed as a single workflow:
 - **Product ordering assist**
   - SIR-Spheres (Sirtex): **GBq**
   - TheraSphere (Boston Scientific): **GBq**
-  - BhabhaSphere: **mCi**
+  - BhabhaSpheres (BRIT - Bhabha Atomic Research Centre, India): **mCi**
 - **Printable dosimetry calculation sheet** (HTML, print/save as PDF from browser)
 - Exports: dose map NRRD, JSON report, mask NRRD, printable HTML report
 

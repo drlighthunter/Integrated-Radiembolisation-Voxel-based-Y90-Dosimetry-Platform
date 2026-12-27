@@ -590,7 +590,7 @@ with tab3:
 # ==================== TAB 4 ====================
 with tab4:
     st.subheader("Product ordering & printable dosimetry sheet")
-    st.markdown('<p class="small-muted">Plan/order Y-90 product activity. SIR-Spheres and TheraSphere are ordered in <b>GBq</b>. BhabhaSphere is ordered in <b>mCi</b>. Confirm vial availability, calibration time, and local IFU before ordering.</p>', unsafe_allow_html=True)
+    st.markdown('<p class="small-muted">Plan/order Y-90 product activity. SIR-Spheres and TheraSphere are ordered in <b>GBq</b>. BhabhaSpheres (BRIT) are ordered in <b>mCi</b>. Confirm vial availability, calibration time, and local IFU before ordering.</p>', unsafe_allow_html=True)
 
     pr = st.session_state.get("partition_results")
     vr = st.session_state.get("dose_results")

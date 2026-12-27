@@ -475,12 +475,12 @@ PRODUCTS = {
         "type": "glass",
         "notes": "Order by activity (GBq) for desired treatment date/time. Dose vial per IFU.",
     },
-    "BhabhaSphere": {
-        "manufacturer": "Bhabha",
+    "BhabhaSpheres (BRIT)": {
+        "manufacturer": "BRIT - Bhabha Atomic Research Centre, India",
         "unit": "mCi",
         "ordering_unit": "mCi",
-        "type": "generic",
-        "notes": "Order by activity (mCi) as specified by local supplier.",
+        "type": "glass",
+        "notes": "Order by activity (mCi) as specified by BRIT/local supplier.",
     },
 }
 
